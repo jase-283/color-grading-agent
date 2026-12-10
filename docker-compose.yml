@@ -1,0 +1,16 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: color-agent-pgvector
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: color_agent
+      POSTGRES_PASSWORD: color_agent_password
+      POSTGRES_DB: color_agent
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+volumes:
+  pgdata:

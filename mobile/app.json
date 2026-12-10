@@ -1,0 +1,20 @@
+{
+  "expo": {
+    "name": "AI 调色师",
+    "slug": "color-agent-mobile",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.jiancheng.coloragent",
+      "infoPlist": {
+        "NSPhotoLibraryUsageDescription": "需要访问相册以选择待调色原图及参考样片",
+        "NSPhotoLibraryAddUsageDescription": "需要将调色后的成品图保存到系统相册"
+      }
+    },
+    "web": {
+      "bundler": "metro"
+    }
+  }
+}
