@@ -7,6 +7,7 @@ from PIL import Image, ImageOps
 
 from app.engine.operators import apply_operators_to_rgb_points, rgb_to_hsl_vec
 from app.engine.schema import ColorGradingParams, ImageColorStats
+from app.evals.metrics import evaluate_technical_health, extract_oklab_color_fingerprint
 
 
 def bake_3d_lut(params: ColorGradingParams, size: int = 33) -> np.ndarray:
@@ -135,12 +136,15 @@ def render_graded_image_sync(
         cube_p.write_text(cube_text, encoding="utf-8")
 
     stats = compute_stats_from_array(graded_arr, orig_w, orig_h)
+    health = evaluate_technical_health(graded_arr, lut=lut, orig_img=img_arr)
+    stats_dump = stats.model_dump()
+    stats_dump["technical_health"] = health.model_dump()
     return {
         "output_path": output_path,
         "cube_output_path": cube_output_path,
         "rendered_width": int(graded_arr.shape[1]),
         "rendered_height": int(graded_arr.shape[0]),
-        "stats": stats.model_dump(),
+        "stats": stats_dump,
     }
 
 
@@ -176,6 +180,8 @@ def compute_stats_from_array(img_arr: np.ndarray, orig_w: int, orig_h: int) -> I
 
 
 def analyze_image_stats_sync(image_path: str, max_edge: int = 512) -> dict:
-    """在子进程中快速提取图像的色彩与曝光诊断指标。"""
+    """在子进程中快速提取图像的色彩、曝光诊断指标与 27 维 OKLab 三段色彩指纹。"""
     img_arr, orig_w, orig_h = load_image_normalized(image_path, max_edge=max_edge)
-    return compute_stats_from_array(img_arr, orig_w, orig_h).model_dump()
+    dump = compute_stats_from_array(img_arr, orig_w, orig_h).model_dump()
+    dump["oklab_fingerprint"] = extract_oklab_color_fingerprint(img_arr)
+    return dump

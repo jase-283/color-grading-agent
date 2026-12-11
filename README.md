@@ -16,11 +16,18 @@
 - **Sub-Agent 空白上下文隔离委派 (`SubAgentRunner`)**：将 **独立审美质检 (`critic_subagent`)** 与 **参考样片入库逆向解析 (`ingest_subagent`)** 拆分为空白上下文子 Agent，消除主 Agent“既当运动员又当裁判”的确认偏见（Confirmation Bias）。
 - **Checkpoint 持久化、Time-travel 任意版本回退 & 长期审美偏好记忆**。
 
-### 3. 多模态样片风格知识库 Style RAG (`backend/app/infra/style_rag.py`)
-- 内置 6 套经典摄影样片卡（日系清透人像、富士 Classic Neg、柯达 Portra 400、王家卫复古港风暖绿、都市冷调霓虹夜景、北欧极简高级灰），支持用户上传喜欢的参考图 **“一键入库”**（自动提取场景光线标签 + 逆向反推基准调色参数模板 + 向量化索引）。
-- 检索采用 **多模态语义向量相似度 + 场景光线标签重合度 + 用户长期审美偏好记忆加权重排（Personalized Rerank）**。
+### 3. 四路混合多模态样片风格知识库 Style RAG (`backend/app/infra/style_rag.py`)
+- 内置 6 套经典摄影样片卡，并支持用户上传喜欢的参考图 **“一键入库”**（自动提取场景光线标签 + **27 维 OKLab 暗/中/亮三段物理色彩指纹** + 逆向反推基准调色参数模板 + 多模态向量化索引）。
+- 检索采用 **四路混合评分与个性化重排（4-Way Hybrid Retrieval & Personalized Rerank）**：
+  `0.40 * 语义向量余弦 + 0.25 * 场景光线标签重合 + 0.20 * OKLab 物理光影色彩兼容度 + 0.15 * 用户长期审美记忆权重`，有效规避“把高调晴天风格强套到极暗夜景导致暗部噪点崩坏”的跨光影错配。
 
-### 4. 异步 IO 与多进程 CPU 计算隔离 (`backend/app/engine/worker_pool.py`)
+### 4. 三维自动化评测与四档消融实验体系 (`backend/app/evals/`)
+- **有参考人类专家误差**：Sharma (2005) 完整工业标准 **CIEDE2000 ($\Delta E_{00}$)** 与 **PSNR**（支持对标 MIT-Adobe FiveK Expert C 或合成逆向还原基准）。
+- **目标风格迁移对齐度**：**OKLab $(L, a, b)$ 一维分位数推土机距离（Wasserstein EMD）**。
+- **无参考摄影技术健康度与失败自动归因**：自动检测 `highlight_overexposed`（高光死白）、`shadow_crushed`（暗部死黑）、`skin_color_cast`（CIELAB 人像肤色椭圆偏离/发绿）与 `lut_color_banding`（`33³` 3D LUT 晶格一阶梯度跳跃伪影）。
+- **双向位置交换消偏 VLM 双盲成对裁判 (`judge.py`)**：执行 `(Left=A, Right=B)` 与 `(Left=B, Right=A)` 两次空白上下文交叉盲评以消除大模型位置偏见（Position Bias），并提供一键运行 4 档消融实验报告生成器 `scripts/run_eval_ablation.py`。
+
+### 5. 异步 IO 与多进程 CPU 计算隔离 (`backend/app/engine/worker_pool.py`)
 - 使用 `ProcessPoolExecutor` 隔离高分辨率图像解码与 3D LUT 三线性插值运算，彻底避免 GIL 与 CPU 密集计算阻塞 FastAPI `asyncio` 主事件循环与 SSE 实时流推送。
 - 实测 `3200×2400` 大图 6 并发全像素渲染 + 15ms SSE 心跳探测（`scripts/benchmark_concurrency.py`）：
 

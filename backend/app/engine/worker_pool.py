@@ -29,6 +29,11 @@ class RenderWorkerPool:
             self._executor.shutdown(wait=True, cancel_futures=False)
             self._executor = None
 
+    async def analyze_image_full(self, image_path: str) -> dict[str, Any]:
+        self.start()
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(self._executor, analyze_image_stats_sync, image_path, 512)
+
     async def analyze_image(self, image_path: str, run_inline: bool = False) -> ImageColorStats:
         if run_inline:
             raw = analyze_image_stats_sync(image_path)

@@ -56,7 +56,7 @@ async def ingest_custom_style_card(
     """
     sample_key = storage.save_bytes("styles", image_bytes, ext=ext)
     sample_path = str(storage.resolve_path(sample_key))
-    stats = await render_pool.analyze_image(sample_path)
+    full_stats = await render_pool.analyze_image_full(sample_path)
 
     runner = SubAgentRunner(
         name="style_ingestor",
@@ -72,7 +72,7 @@ async def ingest_custom_style_card(
     prompt = (
         f"STYLE_NAME: {name}\n"
         f"USER_NOTES: {user_notes}\n"
-        f"STATS_JSON: {json.dumps(stats.model_dump(), ensure_ascii=False)}\n"
+        f"STATS_JSON: {json.dumps({k: v for k, v in full_stats.items() if k != 'oklab_fingerprint'}, ensure_ascii=False)}\n"
         "请拆解该参考样片的场景光线标签并逆向反推基准调色参数 JSON。"
     )
     resp = await runner.run_isolated(task_prompt=prompt, images=[img_att])
@@ -108,7 +108,7 @@ async def ingest_custom_style_card(
         lighting_tags=lighting_tags,
         sample_image_key=sample_key,
         base_params=validated_params.model_dump(),
-        color_stats=stats.model_dump(),
+        color_stats=full_stats,
         embedding=embedding,
         is_builtin=False,
     )

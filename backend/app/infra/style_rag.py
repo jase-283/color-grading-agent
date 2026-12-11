@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.engine.lut import apply_3d_lut_trilinear, bake_3d_lut, compute_stats_from_array, save_rgb_image
 from app.engine.schema import ColorGradingParams
+from app.evals.metrics import extract_oklab_color_fingerprint
 from app.infra.models import AestheticMemoryModel, StyleCardModel
 from app.infra.storage import storage
 
@@ -28,6 +29,7 @@ class StyleMatchResult(BaseModel):
     base_params: dict[str, Any]
     vector_score: float
     tag_score: float
+    color_compat_score: float
     memory_boost: float
     final_score: float
 
@@ -359,6 +361,8 @@ async def seed_builtin_styles(db: AsyncSession, embed_fn=None) -> int:
         sample_path = storage.resolve_path(sample_key)
         save_rgb_image(preview_arr, sample_path)
         stats = compute_stats_from_array(preview_arr, preview_arr.shape[1], preview_arr.shape[0])
+        stats_dict = stats.model_dump()
+        stats_dict["oklab_fingerprint"] = extract_oklab_color_fingerprint(preview_arr)
 
         emb_text = build_style_embedding_text(
             item["name"],
@@ -381,7 +385,7 @@ async def seed_builtin_styles(db: AsyncSession, embed_fn=None) -> int:
             lighting_tags=item["lighting_tags"],
             sample_image_key=sample_key,
             base_params=params.model_dump(),
-            color_stats=stats.model_dump(),
+            color_stats=stats_dict,
             embedding=embedding,
             is_builtin=True,
         )
@@ -393,17 +397,50 @@ async def seed_builtin_styles(db: AsyncSession, embed_fn=None) -> int:
     return inserted
 
 
+def _compute_lighting_compatibility(
+    source_stats: dict[str, Any] | None,
+    card_stats: dict[str, Any] | None,
+) -> float:
+    """
+    物理光影与 OKLab 色彩结构兼容度评分（0~1）：
+    防止把高调晴天风格强行匹配给极暗夜景原图（避免强拉暗部导致噪点与色块崩坏），
+    同时综合 27 维 OKLab 三段色彩指纹向量的余弦亲和度。
+    """
+    if not source_stats or not card_stats:
+        return 0.75
+
+    src_l = float(source_stats.get("mean_luminance", 0.5))
+    card_l = float(card_stats.get("mean_luminance", 0.5))
+    # 明度跨度过大时施加温和物理衰减
+    luma_compat = max(0.0, 1.0 - abs(src_l - card_l) * 1.15)
+
+    src_fp = source_stats.get("oklab_fingerprint")
+    card_fp = card_stats.get("oklab_fingerprint")
+    if src_fp and card_fp and len(src_fp) == len(card_fp):
+        v1 = np.asarray(src_fp, dtype=np.float32)
+        v2 = np.asarray(card_fp, dtype=np.float32)
+        denom = max(float(np.linalg.norm(v1) * np.linalg.norm(v2)), 1e-6)
+        fp_cos = max(0.0, min(1.0, float(np.dot(v1, v2) / denom)))
+        return round(0.55 * luma_compat + 0.45 * fp_cos, 4)
+
+    return round(luma_compat, 4)
+
+
 async def search_style_cards(
     db: AsyncSession,
     query_text: str,
     query_tags: list[str] | None = None,
+    source_stats: dict[str, Any] | None = None,
     user_id: str = "default_user",
     top_k: int = 3,
     embed_fn=None,
 ) -> list[StyleMatchResult]:
     """
-    多模态 Style RAG 混合检索 + 用户长期审美记忆重排（Hybrid Search & Personalized Rerank）：
-    FinalScore = 0.55 * VectorCosine + 0.30 * TagOverlap + 0.15 * UserMemoryPreferenceBoost
+    四路多模态混合检索与个性化重排（4-Way Hybrid Style RAG & Personalized Rerank）：
+      FinalScore = 0.40 * SemanticVectorCosine
+                 + 0.25 * SceneLightingTagOverlap
+                 + 0.20 * PhysicalColorFingerprintCompatibility
+                 + 0.15 * UserAestheticMemoryBoost
     """
     cards = (await db.execute(select(StyleCardModel))).scalars().all()
     if not cards:
@@ -419,7 +456,6 @@ async def search_style_cards(
     q_norm = max(float(np.linalg.norm(q_vec)), 1e-6)
 
     q_tags = {t.strip().lower() for t in (query_tags or []) if t.strip()}
-    # 同时从 query_text 提取关键词增强召回
     q_lower = query_text.lower()
 
     results: list[StyleMatchResult] = []
@@ -435,10 +471,12 @@ async def search_style_cards(
         tag_hits = len(q_tags & card_tags) + sum(1 for t in card_tags if t in q_lower)
         tag_score = min(1.0, tag_hits / 3.0)
 
+        color_compat = _compute_lighting_compatibility(source_stats, card.color_stats)
+
         mem_hits = len(preferred_tags_set & card_tags)
         mem_boost = min(1.0, mem_hits / 2.0) if preferred_tags_set else 0.0
 
-        final_score = 0.55 * vec_score + 0.30 * tag_score + 0.15 * mem_boost
+        final_score = 0.40 * vec_score + 0.25 * tag_score + 0.20 * color_compat + 0.15 * mem_boost
         results.append(
             StyleMatchResult(
                 id=card.id,
@@ -453,6 +491,7 @@ async def search_style_cards(
                 base_params=card.base_params,
                 vector_score=round(vec_score, 4),
                 tag_score=round(tag_score, 4),
+                color_compat_score=round(color_compat, 4),
                 memory_boost=round(mem_boost, 4),
                 final_score=round(final_score, 4),
             )

@@ -143,17 +143,18 @@ class GradingAgentService:
         )
 
         async def _handle_analyze(_: EmptyArgs) -> dict[str, Any]:
-            stats = await render_pool.analyze_image(orig_local_path)
-            session.original_stats = stats.model_dump()
+            full_stats = await render_pool.analyze_image_full(orig_local_path)
+            session.original_stats = full_stats
             await self.db.commit()
-            state["original_stats"] = stats.model_dump()
-            return stats.model_dump()
+            state["original_stats"] = full_stats
+            return {k: v for k, v in full_stats.items() if k != "oklab_fingerprint"}
 
         async def _handle_search_styles(args: SearchStyleArgs) -> ToolOutput:
             matches: list[StyleMatchResult] = await search_style_cards(
                 self.db,
                 query_text=args.scene_query,
                 query_tags=args.detected_tags,
+                source_stats=state.get("original_stats"),
                 user_id=session.user_id,
                 top_k=3,
                 embed_fn=self.llm.embed,
